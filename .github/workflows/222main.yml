@@ -1,0 +1,89 @@
+name: Linux RDP (Bash)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  linux-rdp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    
+    steps:
+      - name: Update & Install Desktop Environment (XFCE & XRDP)
+        shell: bash
+        run: |
+          echo "Updating system..."
+          sudo apt-get update
+          
+          # Install XFCE4 (Lightweight Desktop) and XRDP
+          echo "Installing XFCE4 and XRDP..."
+          sudo apt-get install -y xfce4 xfce4-goodies xrdp
+          
+          # Configure XRDP to use XFCE
+          echo "xfce4-session" | sudo tee /etc/skel/.xsession
+          
+          # Enable and Start XRDP Service
+          sudo systemctl enable xrdp
+          sudo systemctl start xrdp
+          
+          # Fix for some permission issues in XRDP on containers
+          sudo adduser xrdp ssl-cert
+
+      - name: Create RDP User
+        shell: bash
+        run: |
+          # Generate a random password
+          RDP_PASSWORD=$(openssl rand -base64 12)
+          USER_NAME="linuxuser"
+          
+          # Create user and set password
+          sudo useradd -m -s /bin/bash $USER_NAME
+          echo "$USER_NAME:$RDP_PASSWORD" | sudo chpasswd
+          sudo usermod -aG sudo $USER_NAME
+          
+          # Configure user session
+          echo "xfce4-session" | sudo tee /home/$USER_NAME/.xsession
+          sudo chown $USER_NAME:$USER_NAME /home/$USER_NAME/.xsession
+          
+          # Save credentials to ENV for later display
+          echo "RDP_USER=$USER_NAME" >> $GITHUB_ENV
+          echo "RDP_PASS=$RDP_PASSWORD" >> $GITHUB_ENV
+          
+          echo "User Created successfully."
+
+      - name: Install Tailscale
+        shell: bash
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh
+
+      - name: Connect to Tailscale
+        shell: bash
+        env:
+          TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
+        run: |
+          sudo tailscale up --authkey=$TAILSCALE_AUTH_KEY --hostname="github-linux-runner"
+          
+          # Get IP Address
+          TS_IP=$(tailscale ip -4)
+          echo "TAILSCALE_IP=$TS_IP" >> $GITHUB_ENV
+          echo "Tailscale connected via IP: $TS_IP"
+
+      - name: Display Credentials & Keep Alive
+        shell: bash
+        run: |
+          echo "==================================================="
+          echo "           LINUX RDP SESSION READY                 "
+          echo "==================================================="
+          echo "IP Address : $TAILSCALE_IP"
+          echo "Username   : $RDP_USER"
+          echo "Password   : $RDP_PASS"
+          echo "==================================================="
+          echo "NOTE: When connecting via RDP client:"
+          echo "      Select Session: 'Xorg' if asked."
+          echo "==================================================="
+          
+          # Infinite Loop to keep the session alive (Max 6 Hours)
+          while true; do
+            sleep 300
+          done
+          
