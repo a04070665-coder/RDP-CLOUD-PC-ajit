@@ -1,0 +1,51 @@
+name: RDP via Ngrok
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 360 # 6 घंटे की लिमिट
+
+    steps:
+      - name: Enable Remote Desktop
+        run: |
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 1
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+
+      - name: Create Custom User
+        run: |
+          $Username = "ajitsahani123"
+          $Password = "BashLemon@123" # Windows के लिए स्ट्रॉन्ग पासवर्ड जरूरी है
+          $securePass = ConvertTo-SecureString $Password -AsPlainText -Force
+          New-LocalUser -Name $Username -Password $securePass -AccountNeverExpires
+          Add-LocalGroupMember -Group "Administrators" -Member $Username
+          Write-Host "User created successfully."
+
+      - name: Download & Setup Ngrok
+        run: |
+          Invoke-WebRequest https://bin.equinox.io/c/bPR9B2h3Y6e/ngrok-v3-stable-windows-amd64.zip -OutFile ngrok.zip
+          Expand-Archive ngrok.zip
+          ./ngrok/ngrok.exe config add-authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
+
+      - name: Start Ngrok Tunnel
+        run: |
+          # RDP (Port 3389) के लिए टनल शुरू करें
+          Start-Process ./ngrok/ngrok.exe -ArgumentList "tcp 3389"
+          Start-Sleep -Seconds 10
+          
+          # कनेक्शन एड्रेस प्राप्त करने के लिए API कॉल
+          $url = (Invoke-WebRequest -Uri http://127.0.0.1:4040/api/tunnels).Content | ConvertFrom-Json
+          $address = $url.tunnels[0].public_url
+          Write-Host "=========================================="
+          Write-Host "CONNECT TO: $address"
+          Write-Host "Username: ajitsahani123"
+          Write-Host "Password: BashLemon@123"
+          Write-Host "=========================================="
+
+      - name: Keep Alive
+        run: |
+          while($true) { Start-Sleep -Seconds 300 }
+          
