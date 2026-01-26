@@ -1,0 +1,114 @@
+name: Android Emulator RDP
+
+on:
+  workflow_dispatch:
+
+jobs:
+  android-rdp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360  # 6 घंटे की लिमिट
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Enable KVM group perms
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install Desktop (XFCE) & XRDP
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xfce4 xfce4-goodies xrdp
+          echo "xfce4-session" | sudo tee /etc/skel/.xsession
+          sudo systemctl enable xrdp
+          sudo systemctl start xrdp
+          # Fix permissions
+          sudo adduser xrdp ssl-cert
+
+      - name: Install Android SDK & Emulator
+        run: |
+          sudo apt-get install -y openjdk-17-jdk unzip wget libpulse0 libxcomposite1 libxcursor1 libasound2
+          
+          # Download Android Command Line Tools
+          wget https://dl.google.com/android/repository/commandlinetools-linux-9477386_latest.zip -O cmdline-tools.zip
+          mkdir -p android-sdk/cmdline-tools
+          unzip cmdline-tools.zip -d android-sdk/cmdline-tools
+          mv android-sdk/cmdline-tools/cmdline-tools android-sdk/cmdline-tools/latest
+          
+          # Environment Variables setup
+          echo "ANDROID_HOME=$PWD/android-sdk" >> $GITHUB_ENV
+          echo "PATH=$PWD/android-sdk/cmdline-tools/latest/bin:$PWD/android-sdk/platform-tools:$PWD/android-sdk/emulator:$PATH" >> $GITHUB_ENV
+          
+          # Install SDK components
+          export ANDROID_HOME=$PWD/android-sdk
+          export PATH=$PWD/android-sdk/cmdline-tools/latest/bin:$PATH
+          
+          yes | sdkmanager --licenses
+          echo "Installing System Image (This takes time)..."
+          sdkmanager "platform-tools" "platforms;android-33" "emulator" "system-images;android-33;google_apis;x86_64"
+
+          # Create Android Virtual Device (AVD)
+          echo "no" | avdmanager create avd -n myphone -k "system-images;android-33;google_apis;x86_64" --force
+
+      - name: Create RDP User
+        run: |
+          # Create User 'androiduser'
+          RDP_PASS=$(openssl rand -base64 12)
+          sudo useradd -m -s /bin/bash androiduser
+          echo "androiduser:$RDP_PASS" | sudo chpasswd
+          sudo usermod -aG kvm,sudo androiduser
+          
+          # Set XFCE session
+          echo "xfce4-session" | sudo tee /home/androiduser/.xsession
+          sudo chown androiduser:androiduser /home/androiduser/.xsession
+          
+          # Save credentials
+          echo "RDP_USER=androiduser" >> $GITHUB_ENV
+          echo "RDP_PASS=$RDP_PASS" >> $GITHUB_ENV
+
+      - name: Install Tailscale
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh
+
+      - name: Connect to Tailscale
+        env:
+          TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
+        run: |
+          sudo tailscale up --authkey=$TAILSCALE_AUTH_KEY --hostname="github-android-runner"
+          TS_IP=$(tailscale ip -4)
+          echo "TAILSCALE_IP=$TS_IP" >> $GITHUB_ENV
+
+      - name: Create Start Script
+        run: |
+          # Create a desktop shortcut to launch Emulator easily
+          echo '#!/bin/bash' > /home/androiduser/Desktop/start_emulator.sh
+          echo 'export ANDROID_HOME=/home/runner/work/'${{ github.event.repository.name }}'/'${{ github.event.repository.name }}'/android-sdk' >> /home/androiduser/Desktop/start_emulator.sh
+          echo 'export PATH=$ANDROID_HOME/emulator:$PATH' >> /home/androiduser/Desktop/start_emulator.sh
+          echo 'emulator -avd myphone -no-audio -gpu swiftshader_indirect &' >> /home/androiduser/Desktop/start_emulator.sh
+          
+          chmod +x /home/androiduser/Desktop/start_emulator.sh
+          chown androiduser:androiduser /home/androiduser/Desktop/start_emulator.sh
+          mkdir -p /home/androiduser/Desktop
+          chown androiduser:androiduser /home/androiduser/Desktop
+
+      - name: Ready Info
+        run: |
+          echo "==================================================="
+          echo "           ANDROID RDP READY                       "
+          echo "==================================================="
+          echo "IP: $TAILSCALE_IP"
+          echo "User: $RDP_USER"
+          echo "Pass: $RDP_PASS"
+          echo "==================================================="
+          echo "Steps after login:"
+          echo "1. Connect via RDP."
+          echo "2. Open Terminal."
+          echo "3. Run: source /home/runner/work/.../env.sh (Manual setup might be needed)"
+          echo "   OR Just use the Desktop script if created."
+          echo "   Command: $ANDROID_HOME/emulator/emulator -avd myphone -gpu swiftshader_indirect"
+          echo "==================================================="
+          while true; do sleep 300; done
+          
