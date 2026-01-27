@@ -1,0 +1,25 @@
+      - name: Create RDP User with Fixed Credentials
+        run: |
+          # 1. Yahan apna Fixed Username aur Password set karein
+          $username = "RDPUser"           # Jo username aap chahte hain
+          $password = "MySecretPass123!"  # Jo password aap chahte hain (Strong rakhein)
+
+          # Password ko secure string me convert karein
+          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
+          
+          # User create karein
+          New-LocalUser -Name $username -Password $securePass -AccountNeverExpires
+          
+          # User ko Admin aur Remote Desktop group me add karein
+          Add-LocalGroupMember -Group "Administrators" -Member $username
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $username
+          
+          # Environment variable set karein taaki end me details dikh sakein
+          echo "RDP_CREDS=User: $username | Password: $password" >> $env:GITHUB_ENV
+          
+          # Verify karein ki user ban gaya ya nahi
+          if (-not (Get-LocalUser -Name $username)) {
+              Write-Error "User creation failed"
+              exit 1
+          }
+          
