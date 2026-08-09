@@ -1,0 +1,65 @@
+name: RDP-macOS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  secure-vnc:
+    runs-on: macos-latest
+    timeout-minutes: 3600
+
+    steps:
+      - name: Configure Screen Sharing (VNC)
+        run: |
+          # Enable Screen Sharing (VNC) on macOS
+          sudo defaults write /Library/Preferences/com.apple.RemoteManagement VNCAlwaysStart -bool true
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -activate -configure -access -on -restart -agent -privs -all
+
+          # Set a random VNC password
+          PASS=$(LC_ALL=C tr -dc 'A-Za-z0-9!@#$%^&*' < /dev/urandom | head -c 16)
+          echo $PASS | sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -configure -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw $PASS
+
+          echo "VNC_CREDS=Password: $PASS" >> $GITHUB_ENV
+
+      - name: Install Tailscale
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh
+
+      - name: Establish Tailscale Connection
+        run: |
+          sudo tailscale up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=gh-macos-${GITHUB_RUN_ID}
+          
+          # Wait for Tailscale IP
+          TSIP=""
+          for i in {1..10}; do
+            TSIP=$(tailscale ip -4)
+            [ -n "$TSIP" ] && break
+            sleep 5
+          done
+          if [ -z "$TSIP" ]; then
+            echo "Tailscale IP not assigned. Exiting."
+            exit 1
+          fi
+          echo "TAILSCALE_IP=$TSIP" >> $GITHUB_ENV
+
+      - name: Verify VNC Accessibility
+        run: |
+          echo "Tailscale IP: $TAILSCALE_IP"
+          nc -zv $TAILSCALE_IP 5900 || (echo "VNC port not accessible" && exit 1)
+          echo "VNC connectivity successful!"
+
+      - name: Maintain Connection
+        run: |
+          echo ""
+          echo "=== VNC ACCESS ==="
+          echo "Address: $TAILSCALE_IP"
+          echo "Port: 5900"
+          echo "Password: $(echo $VNC_CREDS)"
+          echo "=================="
+          echo ""
+          while true; do
+            echo "[$(date)] VNC Active - Cancel workflow to terminate"
+            sleep 300
+          done
